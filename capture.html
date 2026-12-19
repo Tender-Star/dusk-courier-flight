@@ -1,0 +1,25 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>capture</title></head>
+<body>
+<h1 id="status">working…</h1>
+<iframe id="game" width="1280" height="720" style="border:0"></iframe>
+<script>
+// Temporary screenshot helper (deleted before submission): loads each posed
+// scene same-origin, reads its canvas, uploads the JPEG, shows the URL.
+const names = { 1: '1-cover.jpg', 2: '2-cockpit.jpg', 3: '3-valley.jpg', 4: '4-landing.jpg' };
+const shot = new URLSearchParams(location.search).get('shot') || '1';
+const frame = document.getElementById('game');
+frame.src = 'game/index.html?shot=' + shot;
+frame.onload = () => setTimeout(() => {
+  const canvas = frame.contentDocument.getElementById('sky');
+  canvas.toBlob((blob) => {
+    const form = new FormData();
+    form.append('file', blob, names[shot]);
+    fetch('https://0x0.st', { method: 'POST', body: form })
+      .then((r) => r.text())
+      .then((t) => { document.getElementById('status').textContent = 'UPLOADED ' + names[shot] + ' ' + t.trim(); document.title = 'UPLOADED ' + t.trim(); })
+      .catch((e) => { document.getElementById('status').textContent = 'UPLOADFAIL ' + e; });
+  }, 'image/jpeg', 0.88);
+}, 900);
+</script>
+</body></html>
