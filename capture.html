@@ -9,16 +9,41 @@
 const names = { 1: '1-cover.jpg', 2: '2-cockpit.jpg', 3: '3-valley.jpg', 4: '4-landing.jpg' };
 const shot = new URLSearchParams(location.search).get('shot') || '1';
 const frame = document.getElementById('game');
+const status = document.getElementById('status');
+function show(text) { status.textContent = text; document.title = text; }
+async function upload(blob) {
+  const tries = [
+    async () => {
+      const form = new FormData();
+      form.append('reqtype', 'fileupload');
+      form.append('fileToUpload', blob, names[shot]);
+      const r = await fetch('https://catbox.moe/user/api.php', { method: 'POST', body: form });
+      const t = (await r.text()).trim();
+      if (!t.startsWith('http')) throw new Error('catbox: ' + t);
+      return t;
+    },
+    async () => {
+      const form = new FormData();
+      form.append('file', blob, names[shot]);
+      const r = await fetch('https://tmpfiles.org/api/v1/upload', { method: 'POST', body: form });
+      const j = await r.json();
+      if (!j.data || !j.data.url) throw new Error('tmpfiles: ' + JSON.stringify(j));
+      return j.data.url;
+    },
+  ];
+  const errors = [];
+  for (const attempt of tries) {
+    try { return await attempt(); } catch (e) { errors.push(String(e)); }
+  }
+  throw new Error(errors.join(' | '));
+}
 frame.src = 'game/index.html?shot=' + shot;
 frame.onload = () => setTimeout(() => {
   const canvas = frame.contentDocument.getElementById('sky');
   canvas.toBlob((blob) => {
-    const form = new FormData();
-    form.append('file', blob, names[shot]);
-    fetch('https://0x0.st', { method: 'POST', body: form })
-      .then((r) => r.text())
-      .then((t) => { document.getElementById('status').textContent = 'UPLOADED ' + names[shot] + ' ' + t.trim(); document.title = 'UPLOADED ' + t.trim(); })
-      .catch((e) => { document.getElementById('status').textContent = 'UPLOADFAIL ' + e; });
+    upload(blob)
+      .then((url) => show('UPLOADED ' + names[shot] + ' ' + url))
+      .catch((e) => show('UPLOADFAIL ' + e));
   }, 'image/jpeg', 0.88);
 }, 900);
 </script>
