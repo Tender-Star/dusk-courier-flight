@@ -72,7 +72,7 @@ export function drawHud(ctx, state, missionLabel) {
   // mission banner
   if (missionLabel) {
     ctx.fillStyle = 'rgba(20,14,40,0.78)';
-    ctx.beginPath(); ctx.roundRect(VIEW.width / 2 - 360, VIEW.height - 66, 720, 46, 23); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(VIEW.width / 2 - 320, VIEW.height - 66, 640, 46, 23); ctx.fill();
     ctx.strokeStyle = 'rgba(126,232,216,0.8)'; ctx.lineWidth = 2; ctx.stroke();
     ctx.fillStyle = '#eafff8'; ctx.font = 'bold 21px Georgia, serif'; ctx.textAlign = 'center';
     ctx.fillText(missionLabel, VIEW.width / 2, VIEW.height - 36);

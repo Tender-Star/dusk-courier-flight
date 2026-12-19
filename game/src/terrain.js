@@ -81,7 +81,7 @@ export function drawGround(ctx, state) {
   const startRow = Math.floor(state.z / rowDepth);
   for (let r = rows; r >= 0; r--) {
     const row = startRow + r, zNear = row * rowDepth, zFar = zNear + rowDepth;
-    const cols = [-900, -520, -300, -150, -55, 55, 150, 300, 520, 900];
+    const cols = [-2400, -1500, -900, -520, -300, -150, -55, 55, 150, 300, 520, 900, 1500, 2400];
     for (let c = 0; c < cols.length - 1; c++) {
       const pick = seeded(row * 13 + c * 7);
       ctx.fillStyle = pick < 0.45 ? COLORS.fieldA : pick < 0.8 ? COLORS.fieldB : COLORS.fieldC;

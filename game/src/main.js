@@ -177,7 +177,18 @@ function frame(now) {
     step(dt);
   }
   draw(now / 1000);
-  if (shotMode) { window.__shotReady = true; return; }
+  if (shotMode) {
+    window.__shotReady = true;
+    // ?shot=N&dl=1 saves this exact frame as a JPEG: how the entry screenshots were taken
+    if (params.get('dl')) {
+      const names = { 1: '1-cover.jpg', 2: '2-cockpit.jpg', 3: '3-valley.jpg', 4: '4-landing.jpg' };
+      const a = document.createElement('a');
+      a.href = canvas.toDataURL('image/jpeg', 0.88);
+      a.download = names[shotMode] || 'shot.jpg';
+      a.click();
+    }
+    return;
+  }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
