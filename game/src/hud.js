@@ -25,7 +25,7 @@ export function drawHud(ctx, state, missionLabel) {
   for (let d = -60; d <= 60; d += 15) {
     const hdg = ((Math.round(state.heading / 15) * 15 + d) % 360 + 360) % 360;
     const x = VIEW.width / 2 + d * 3.4 - (state.heading % 15) * 3.4;
-    const label = hdg === 0 ? 'N' : hdg === 90 ? 'E' : hdg === 180 ? 'S' : hdg === 270 ? 'W' : String(hdg / 10);
+    const label = hdg === 0 ? 'N' : hdg === 90 ? 'E' : hdg === 180 ? 'S' : hdg === 270 ? 'W' : String(hdg).padStart(3, '0');
     ctx.globalAlpha = d === 0 ? 1 : 0.65;
     ctx.fillText(label, x, 46);
     ctx.fillRect(x - 1, 50, 2, 8);
@@ -56,7 +56,7 @@ export function drawHud(ctx, state, missionLabel) {
   ctx.fillStyle = '#ffffff'; ctx.font = 'bold 24px monospace';
   ctx.fillText(Math.round(state.throttle * 100) + '%', 40, VIEW.height - 38);
   ctx.fillStyle = '#cdbf9e'; ctx.font = 'bold 14px monospace';
-  ctx.fillText(state.wind > 0 ? `crosswind → ${Math.abs(Math.round(state.wind))} kt` : `crosswind ← ${Math.abs(Math.round(state.wind))} kt`, 104, VIEW.height - 38);
+  ctx.fillText(state.wind > 0 ? `wind →${Math.abs(Math.round(state.wind))}kt` : `wind ←${Math.abs(Math.round(state.wind))}kt`, 118, VIEW.height - 38);
 
   // score and mission, bottom right
   ctx.fillStyle = COLORS.panel;
