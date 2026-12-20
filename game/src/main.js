@@ -1,194 +1,195 @@
-// Dusk Courier — main loop and flight model.
-// Throttle, bank and pitch trade against speed, altitude, fuel and the valley
-// walls; each gate must be threaded in order before the landing back home.
-import { VIEW, PLANE, COURSE } from './config.js';
-import { drawSky, drawMountains, drawGround, drawRunway, project } from './terrain.js';
-import { drawChasePlane, drawCockpit } from './aircraft.js';
-import { buildCourse, drawGates, drawGuide } from './missions.js';
-import { drawHud, drawTitleCard, drawEndCard, drawPauseCard } from './hud.js';
-import { createInput } from './input.js';
-import { createAudio } from './audio.js';
-import { applyShot } from './shots.js';
+// Dusk Courier — Archipelago Mail Run.
+// Fly ten delivery gates over a sunset archipelago, manage fuel, wind and
+// damage, then land on the lit runway before dark. Keyboard + mouse, static.
+import { W, H, GATES, RUNWAY_Z } from './config.js';
+import { drawSky, drawGround, drawGate, drawRunway } from './world.js';
+import { drawPlaneChase, drawCockpit } from './plane.js';
+import { drawHud, drawTitle, drawEnd } from './hud.js';
+import { initAudio, setEngine, toggleMute, sfx } from './audio.js';
 
 const canvas = document.getElementById('sky');
 const ctx = canvas.getContext('2d');
-const gates = buildCourse();
-const audio = createAudio();
 const params = new URLSearchParams(location.search);
-const shotMode = applyShotPending();
+const shotMode = params.get('shot');
+
+const keys = {};
+let mouseX = null, mouseY = null;
+addEventListener('keydown', (e) => {
+  keys[e.code] = true;
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+  initAudio();
+  if (e.code === 'Enter' && state.phase === 'title') startRun();
+  if (e.code === 'KeyR' && state.phase !== 'title') startRun();
+  if (e.code === 'KeyC') state.cockpit = !state.cockpit;
+  if (e.code === 'KeyM') toggleMute();
+  if (e.code === 'KeyP' && state.phase === 'fly') state.paused = !state.paused;
+});
+addEventListener('keyup', (e) => { keys[e.code] = false; });
+canvas.addEventListener('mousemove', (e) => {
+  const r = canvas.getBoundingClientRect();
+  mouseX = (e.clientX - r.left) / r.width;
+  mouseY = (e.clientY - r.top) / r.height;
+});
+canvas.addEventListener('mousedown', () => { initAudio(); if (state.phase === 'title') startRun(); });
 
 function freshState() {
   return {
-    phase: 'title', view: 'chase', z: -500, x: 0, alt: 46, speed: 0, heading: 0,
-    throttle: 0, roll: 0, pitch: 0, vspeed: 0, fuel: 100, damage: 0,
-    score: 0, gatesDone: 0, gatesTotal: gates.length, nextGate: 0,
-    wind: 6, stalled: false, elapsed: 0, flash: '', flashT: 0,
-    grade: '—', endTitle: '', endLine: '', paused: false, airborne: false,
+    phase: 'title', paused: false, cockpit: false,
+    x: 0, alt: 250, z: 0, vx: 0, vy: 0,
+    speed: 112, throttle: 0.68, roll: 0, pitch: 0, heading: 42,
+    fuel: 100, damage: 0, wind: -6, stall: false,
+    gateIdx: 0, gatesDone: 0, combo: 0, score: 0, time: 0,
+    landing: false, landed: false, crashed: false, finished: false,
+    banner: GATES[0].label, popups: [], shake: 0, warnAt: 0,
   };
 }
 let state = freshState();
-function applyShotPending() { return params.get('shot'); }
-if (shotMode) applyShot(state, gates, shotMode);
+function startRun() { const cock = state.cockpit; state = freshState(); state.phase = 'fly'; state.cockpit = cock; }
 
-const input = createInput(canvas,
-  () => { state.view = state.view === 'chase' ? 'cockpit' : 'chase'; },
-  () => { if (state.phase === 'flying') state.paused = !state.paused; },
-  () => restart(),
-  () => audio.toggleMute());
-
-function restart() {
-  const view = state.view;
-  state = freshState(); state.view = view; state.phase = 'flying';
-  state.speed = 64; state.throttle = PLANE.cruiseThrottle; state.alt = 300; state.z = 200;
-  audio.start();
+// Deterministic poses for screenshots (?shot=1..4): rich, readable frames.
+function poseShot(n) {
+  state = freshState(); state.phase = 'fly';
+  if (n === 1) { Object.assign(state, { z: 620, alt: 252, x: -14, speed: 118, throttle: 0.72, fuel: 92, heading: 42, roll: 0.10 }); }
+  if (n === 2) { Object.assign(state, { z: 7400, alt: 150, x: 30, speed: 124, throttle: 0.78, fuel: 64, heading: 68, roll: -0.16, gateIdx: 3, gatesDone: 3, score: 2100, cockpit: true, banner: GATES[3].label }); }
+  if (n === 3) { Object.assign(state, { z: 11200, alt: 318, x: -180, speed: 132, throttle: 0.84, fuel: 47, damage: 9, heading: 96, roll: 0.52, pitch: -0.12, gateIdx: 5, gatesDone: 5, score: 3950, banner: GATES[5].label, wind: -14 });
+    state.popups = [{ text: '+650  island threaded', x: 0, age: 0.25 }]; }
+  if (n === 4) { Object.assign(state, { z: RUNWAY_Z - 1500, alt: 128, x: 8, speed: 88, throttle: 0.42, fuel: 21, heading: 42, roll: 0.04, pitch: 0.16, gateIdx: 10, gatesDone: 10, score: 6200, landing: true, banner: 'Final approach — runway lights ahead, flare gently' }); }
 }
+if (shotMode) poseShot(Number(shotMode) || 1);
 
-function endRun(phase, title, line) {
-  state.phase = phase; state.endTitle = title; state.endLine = line;
-  const ratio = state.score / 4250;
-  state.grade = ratio > 0.92 ? 'S' : ratio > 0.78 ? 'A' : ratio > 0.6 ? 'B' : ratio > 0.4 ? 'C' : 'D';
-  if (phase === 'landed') audio.fanfare(); else audio.thud();
-}
+function update(dt, t) {
+  const s = state;
+  if (s.phase !== 'fly' || s.paused || shotMode) return;
+  s.time += dt;
+  // --- controls: keyboard first, mouse as a gentle stick ---
+  let steer = 0, pitchIn = 0;
+  if (keys.KeyA || keys.ArrowLeft) steer -= 1;
+  if (keys.KeyD || keys.ArrowRight) steer += 1;
+  if (keys.KeyW || keys.ArrowUp) pitchIn -= 1;      // push: nose down
+  if (keys.KeyS || keys.ArrowDown) pitchIn += 1;    // pull: climb
+  if (mouseX !== null && steer === 0) steer = Math.max(-1, Math.min(1, (mouseX - 0.5) * 2.6));
+  if (mouseY !== null && pitchIn === 0) pitchIn = Math.max(-1, Math.min(1, (0.52 - mouseY) * 2.4));
+  if (keys.ShiftLeft || keys.ShiftRight) s.throttle = Math.min(1, s.throttle + dt * 0.55);
+  if (keys.ControlLeft || keys.ControlRight) s.throttle = Math.max(0, s.throttle - dt * 0.55);
+  const braking = keys.Space;
 
-function step(dt) {
-  if (state.phase === 'title') {
-    // gentle idle drift behind the title card
-    state.z += 26 * dt; state.alt = 780 + Math.sin(performance.now() / 2400) * 40;
-    state.speed = 96; state.heading = 42; state.throttle = 0.62;
-    if (state.z > 1200) state.z = -500;
-    return;
-  }
-  if (state.phase !== 'flying' || state.paused) return;
-  const ctl = input.read();
-  state.elapsed += dt;
-  state.throttle = Math.max(0, Math.min(1, state.throttle + ctl.throttle * dt));
-  // bank and pitch ease toward the pilot's input, then settle back to level
-  state.roll += ((ctl.roll * PLANE.maxRoll) - state.roll) * Math.min(1, dt * 3.2);
-  state.pitch += ((ctl.pitch * PLANE.maxPitch) - state.pitch) * Math.min(1, dt * 2.6);
-  // crosswind gusts grow deeper into the valley
-  state.wind = Math.sin(state.z * 0.00045) * 13 + Math.sin(state.elapsed * 0.7) * 4;
-  // speed: engine pushes toward throttle speed, climbing bleeds it, diving gains
-  const targetSpeed = 34 + state.throttle * (PLANE.maxSpeed - 34) - (ctl.brake ? 26 : 0);
-  state.speed += (targetSpeed - state.speed) * dt * 0.55 - state.pitch * 26 * dt;
-  state.speed = Math.max(0, Math.min(PLANE.maxSpeed + 22, state.speed));
-  state.stalled = state.speed < PLANE.minSpeed && state.alt > 30;
-  if (state.stalled) { state.pitch -= dt * 0.55; if (Math.random() < dt * 0.8) audio.warn(); }
-  // heading follows bank; lateral drift follows heading and the wind
-  state.heading = (state.heading + state.roll * 34 * dt + 360) % 360;
-  state.x += (Math.sin(state.roll) * state.speed * 0.85 + state.wind * 1.6) * dt;
-  state.x = Math.max(-COURSE.valleyHalfWidth - 160, Math.min(COURSE.valleyHalfWidth + 160, state.x));
-  // vertical: pitch and speed make climb; a stall drops the nose and the plane
-  const climb = state.pitch * state.speed * 9.5 - (state.stalled ? 620 : 0)
-    - Math.max(0, 62 - state.speed) * 7;
-  state.vspeed += (climb - state.vspeed) * Math.min(1, dt * 2.2);
-  state.alt += state.vspeed * dt / 60 * 3.4;
-  state.alt = Math.min(COURSE.ceiling, state.alt);
-  state.z += state.speed * 1.55 * dt;
-  // fuel burns with throttle; an empty tank means a glide and a forced landing
-  state.fuel = Math.max(0, state.fuel - dt * PLANE.fuelBurnCruise * (0.35 + state.throttle * 1.5));
-  if (state.fuel <= 0) state.throttle = Math.max(0, state.throttle - dt * 0.4);
-  if (state.flashT > 0) state.flashT -= dt * 0.7;
+  // --- flight model: energy, stall, wind gusts ---
+  s.wind = Math.sin(s.z / 1700) * 13 + Math.sin(t * 0.7) * 4;
+  const targetSpeed = 42 + s.throttle * 128 - (braking ? 34 : 0) - pitchIn * 16;
+  s.speed += (targetSpeed - s.speed) * Math.min(1, dt * 0.55);
+  s.stall = s.speed < 60 && s.alt > 26;
+  if (s.stall) { pitchIn = -0.85; if (t - s.warnAt > 1.1) { s.warnAt = t; sfx.warn(); } }
+  const lift = s.speed / 112;
+  s.vy += ((pitchIn * 26 * lift) - s.vy) * Math.min(1, dt * 2.2);
+  s.alt += s.vy * dt;
+  s.roll += (steer * 0.78 - s.roll) * Math.min(1, dt * 3.2);
+  s.pitch += (pitchIn * 0.34 - s.pitch) * Math.min(1, dt * 3);
+  s.vx += ((steer * 58 * lift + s.wind * 1.15) - s.vx) * Math.min(1, dt * 1.7);
+  s.x += s.vx * dt;
+  s.heading = 42 + s.roll * 46 + Math.sin(s.z / 2600) * 9;
+  s.z += (s.speed * 0.514) * dt * 2.15;             // knots -> course metres, game-paced
+  s.fuel = Math.max(0, s.fuel - dt * (0.32 + s.throttle * 0.85));
+  if (s.fuel <= 0) { s.throttle = 0; s.vy -= dt * 9; }
+  s.x = Math.max(-980, Math.min(980, s.x));
+  s.alt = Math.min(460, s.alt);
+  setEngine(s.throttle, s.speed);
 
-  // gate threading: crossing the gate plane inside its radius scores
-  const gate = gates[state.nextGate];
-  if (gate && gate.kind !== 'landing' && state.z >= gate.z) {
-    const dx = state.x - gate.x, dAlt = (state.alt - gate.alt) * 0.42;
-    const miss = Math.hypot(dx, dAlt);
-    if (miss <= gate.radius) {
-      const centreBonus = Math.round((1 - miss / gate.radius) * 150);
-      state.score += gate.points + centreBonus;
-      state.gatesDone++; state.flash = `+${gate.points + centreBonus}  ${gate.kind === 'checkpoint' ? 'checkpoint' : 'gate'} clean`;
-      state.flashT = 1.4; audio.gate();
+  // --- gates ---
+  const gate = GATES[s.gateIdx];
+  if (gate && s.z >= gate.z) {
+    const dx = s.x - gate.x, dy = s.alt - gate.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist <= gate.r) {
+      s.combo += 1; s.gatesDone += 1;
+      const centred = dist < gate.r * 0.38;
+      const pts = (gate.kind === 'low' ? 650 : 500) + (centred ? 200 : 0) + (s.combo - 1) * 75;
+      s.score += pts;
+      s.popups.push({ text: `+${pts}${centred ? '  dead centre!' : gate.kind === 'low' ? '  low pass!' : '  delivered'}`, x: 0, age: 0 });
+      sfx.gate(s.combo);
     } else {
-      state.flash = 'gate missed — the mail still goes on';
-      state.flashT = 1.4; audio.warn();
+      s.combo = 0; s.damage = Math.min(100, s.damage + 4);
+      s.popups.push({ text: 'missed — letters scattered', x: 0, age: 0 });
+      sfx.miss(); s.shake = 0.35;
     }
-    state.nextGate++;
+    s.gateIdx += 1;
+    if (s.gateIdx >= GATES.length) {
+      s.landing = true;
+      s.banner = 'All letters delivered — land on the lit runway';
+      s.score += Math.round(s.fuel) * 6;
+    } else s.banner = GATES[s.gateIdx].label;
   }
+  s.popups = s.popups.filter((p) => (p.age += dt) < 1.7);
 
-  // ground contact: runway landing, rough field, or the valley wall
-  if (state.alt <= 4) {
-    state.alt = 4;
-    const landingGate = gates[gates.length - 1];
-    const onRunway = Math.abs(state.x) < 40 && state.z > landingGate.z - 120 && state.z < landingGate.z + 900;
-    const gentle = state.vspeed > -520 && state.speed < 96 && Math.abs(state.roll) < 0.4;
-    if (onRunway && gentle && state.nextGate >= gates.length - 1) {
-      state.gatesDone = gates.length;
-      state.score += landingGate.points + Math.round(state.fuel) * 6 - Math.round(state.damage) * 4;
-      endRun('landed', 'MAIL DELIVERED', 'Wheels kiss the lit runway as the last light leaves the valley.');
-    } else if (onRunway && !gentle) {
-      state.damage = Math.min(100, state.damage + 38); state.alt = 90; state.vspeed = 260;
-      state.flash = 'hard bounce! go around and try again'; state.flashT = 1.6; audio.thud();
-      if (state.damage >= 100) endRun('crashed', 'GEAR COLLAPSED', 'The little plane slews off the runway into the dusk grass.');
-    } else if (state.speed < 58 && Math.abs(state.x) < 200) {
-      endRun('crashed', 'FORCED LANDING', 'Down in a field short of home — mail intact, pride dented.');
-    } else {
-      state.damage = Math.min(100, state.damage + 55); state.alt = 140; state.vspeed = 320;
-      state.flash = 'ground strike! climb, climb'; state.flashT = 1.6; audio.thud();
-      if (state.damage >= 100) endRun('crashed', 'DOWN IN THE VALLEY', 'The valley wins this evening. The mail waits for dawn.');
-    }
+  // --- ground, sea and landing ---
+  if (s.alt <= 4) {
+    const onRunway = s.landing && Math.abs(s.x) < 95 && s.z > RUNWAY_Z - 260 && s.z < RUNWAY_Z + 1500;
+    if (onRunway && s.speed < 108 && s.vy > -17) {
+      s.landed = true; s.finished = true; s.phase = 'end';
+      s.score += 900 + Math.max(0, Math.round((108 - s.speed) * 6));
+      sfx.thud(); setTimeout(() => sfx.fanfare(), 260);
+    } else if (s.z > 400) {
+      s.crashed = true; s.finished = true; s.phase = 'end'; s.shake = 1;
+      sfx.crash();
+    } else s.alt = 4;
   }
-  if (Math.abs(state.x) > COURSE.valleyHalfWidth + 120 && state.alt < 700) {
-    state.damage = Math.min(100, state.damage + dt * 9);
-    state.flash = 'valley wall! turn back to the river'; state.flashT = 0.4;
-    if (state.damage >= 100) endRun('crashed', 'INTO THE RIDGE', 'The pines were closer than they looked.');
+  if (s.damage >= 100 && s.phase === 'fly') {
+    s.crashed = true; s.finished = true; s.phase = 'end'; sfx.crash();
   }
-  audio.update(state);
+  if (s.z > RUNWAY_Z + 2600 && s.phase === 'fly') {   // overshot the field
+    s.finished = true; s.phase = 'end';
+  }
+  s.shake = Math.max(0, s.shake - dt * 1.6);
 }
 
-function draw(t) {
+function render(t) {
+  const s = state;
+  const cam = { x: s.x * 0.82, y: s.alt + 34, z: s.z - 120 };
   ctx.save();
-  // the whole world rolls a little against the bank, so turns feel physical
-  ctx.translate(VIEW.width / 2, VIEW.height / 2);
-  ctx.rotate(state.roll * 0.16);
-  ctx.translate(-VIEW.width / 2, -VIEW.height / 2);
-  drawSky(ctx, state, t);
-  drawMountains(ctx, state);
-  drawGround(ctx, state);
-  drawRunway(ctx, state, -500);                    // departure strip behind
-  drawRunway(ctx, state, gates[gates.length - 1].z); // home runway ahead
-  drawGates(ctx, state, gates, state.nextGate, t);
-  // plane shadow racing over the fields
-  const shadow = project(state, state.x, 0, state.z + 260);
-  if (shadow && state.view === 'chase') {
-    ctx.fillStyle = 'rgba(10,20,14,0.4)';
-    ctx.beginPath();
-    ctx.ellipse(shadow.x, Math.min(VIEW.height - 30, shadow.y + 120), 90, 14, 0, 0, Math.PI * 2);
-    ctx.fill();
+  // horizon tilts against the bank; shake on impacts
+  ctx.translate(W / 2, H / 2);
+  ctx.rotate(-s.roll * 0.16);
+  if (s.shake > 0) ctx.translate((Math.random() - 0.5) * 22 * s.shake, (Math.random() - 0.5) * 16 * s.shake);
+  ctx.scale(1.06, 1.06);
+  ctx.translate(-W / 2, -H / 2);
+  drawSky(ctx, t, cam);
+  drawGround(ctx, cam, t);
+  // gates far-to-near so nearer rings paint over farther ones
+  for (let i = GATES.length - 1; i >= 0; i--) {
+    const g = { ...GATES[i], n: i + 1 };
+    if (g.z - s.z > -300 && g.z - s.z < 9500)
+      drawGate(ctx, cam, g, i < s.gateIdx ? 'done' : i === s.gateIdx ? 'active' : 'next', t);
   }
+  if (RUNWAY_Z - s.z < 11000) drawRunway(ctx, cam, RUNWAY_Z, t);
   ctx.restore();
-  if (state.view === 'cockpit' && state.phase !== 'title') drawCockpit(ctx, state);
-  else drawChasePlane(ctx, state, t);
-  const gate = gates[state.nextGate];
-  if (state.phase === 'flying') {
-    drawGuide(ctx, state, gate);
-    drawHud(ctx, state, gate ? gate.label : '');
+
+  if (s.cockpit && s.phase !== 'title') drawCockpit(ctx, t, s.roll, s);
+  else if (s.phase !== 'end') drawPlaneChase(ctx, t, s.roll, s.pitch, s.throttle, s.damage);
+
+  if (s.phase === 'title') { drawHud(ctx, s, t); drawTitle(ctx, t); }
+  else if (s.phase === 'end') { drawHud(ctx, s, t); drawEnd(ctx, s); }
+  else {
+    drawHud(ctx, s, t);
+    if (s.paused) {
+      ctx.fillStyle = 'rgba(12,6,30,.55)'; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = '#fff6e0'; ctx.font = '800 54px Georgia, serif'; ctx.textAlign = 'center';
+      ctx.fillText('Paused — the post waits', W / 2, H / 2);
+      ctx.font = '600 24px Verdana, sans-serif'; ctx.fillStyle = '#ffd9a8';
+      ctx.fillText('Press P to fly on', W / 2, H / 2 + 52);
+    }
   }
-  if (state.phase === 'title') drawTitleCard(ctx, state);
-  if (state.phase === 'landed' || state.phase === 'crashed') { drawHud(ctx, state, ''); drawEndCard(ctx, state); }
-  if (state.paused) drawPauseCard(ctx);
+  // vignette
+  const vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.42, W / 2, H / 2, H * 0.95);
+  vg.addColorStop(0, 'rgba(10,4,26,0)'); vg.addColorStop(1, 'rgba(10,4,26,.42)');
+  ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
 }
 
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  if (!shotMode) {
-    if (state.phase === 'title' && input.read().anyKey) restart();
-    step(dt);
-  }
-  draw(now / 1000);
-  if (shotMode) {
-    window.__shotReady = true;
-    // ?shot=N&dl=1 saves this exact frame as a JPEG: how the entry screenshots were taken
-    if (params.get('dl')) {
-      const names = { 1: '1-cover.jpg', 2: '2-cockpit.jpg', 3: '3-valley.jpg', 4: '4-landing.jpg' };
-      const a = document.createElement('a');
-      a.href = canvas.toDataURL('image/jpeg', 0.88);
-      a.download = names[shotMode] || 'shot.jpg';
-      a.click();
-    }
-    return;
-  }
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  const t = shotMode ? 12.5 : now / 1000;
+  update(dt, t);
+  render(t);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

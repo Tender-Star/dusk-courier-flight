@@ -1,139 +1,204 @@
-// The heads-up display: altitude / speed / heading tapes that stay readable when
-// shrunk, fuel and damage bars, score, mission banner and the title/help cards.
-import { VIEW, COLORS } from './config.js';
+// HUD: heading tape, instrument cards, mission banner, minimap, warnings.
+import { W, H, GATES, RUNWAY_Z } from './config.js';
 
-function tape(ctx, x, y, w, label, value, unit, frac, color) {
-  ctx.fillStyle = COLORS.panel;
-  ctx.beginPath(); ctx.roundRect(x, y, w, 74, 12); ctx.fill();
-  ctx.strokeStyle = 'rgba(255,209,102,0.65)'; ctx.lineWidth = 2; ctx.stroke();
-  ctx.fillStyle = '#cdbf9e'; ctx.font = 'bold 14px monospace'; ctx.textAlign = 'left';
-  ctx.fillText(label, x + 14, y + 24);
-  ctx.fillStyle = '#ffffff'; ctx.font = 'bold 32px monospace';
-  ctx.fillText(value, x + 14, y + 58);
-  ctx.fillStyle = '#cdbf9e'; ctx.font = 'bold 15px monospace';
-  ctx.fillText(unit, x + w - 44, y + 58);
-  ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fillRect(x + 14, y + 64, w - 28, 5);
-  ctx.fillStyle = color; ctx.fillRect(x + 14, y + 64, (w - 28) * Math.max(0, Math.min(1, frac)), 5);
+function card(ctx, x, y, w, h) {
+  ctx.fillStyle = 'rgba(16,10,34,.78)';
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, 14); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,205,120,.65)'; ctx.lineWidth = 2; ctx.stroke();
+}
+function label(ctx, x, y, text) {
+  ctx.fillStyle = '#cdbb96'; ctx.font = '700 14px Verdana, sans-serif'; ctx.textAlign = 'left';
+  ctx.fillText(text, x, y);
+}
+function bigNum(ctx, x, y, text, unit, col = '#fff6e0') {
+  ctx.fillStyle = col; ctx.font = '800 40px Verdana, sans-serif'; ctx.textAlign = 'left';
+  ctx.fillText(text, x, y);
+  const w = ctx.measureText(text).width;
+  ctx.fillStyle = '#cdbb96'; ctx.font = '700 16px Verdana, sans-serif';
+  ctx.fillText(unit, x + w + 8, y);
+}
+function bar(ctx, x, y, w, frac, col) {
+  ctx.fillStyle = 'rgba(255,255,255,.16)';
+  ctx.beginPath(); ctx.roundRect(x, y, w, 9, 5); ctx.fill();
+  ctx.fillStyle = col;
+  ctx.beginPath(); ctx.roundRect(x, y, Math.max(0, Math.min(1, frac)) * w, 9, 5); ctx.fill();
 }
 
-export function drawHud(ctx, state, missionLabel) {
-  // heading strip across the top
-  ctx.fillStyle = COLORS.panel;
-  ctx.beginPath(); ctx.roundRect(VIEW.width / 2 - 230, 16, 460, 46, 12); ctx.fill();
-  ctx.strokeStyle = 'rgba(255,209,102,0.65)'; ctx.lineWidth = 2; ctx.stroke();
-  ctx.fillStyle = '#ffffff'; ctx.font = 'bold 17px monospace'; ctx.textAlign = 'center';
-  for (let d = -60; d <= 60; d += 15) {
-    const hdg = ((Math.round(state.heading / 15) * 15 + d) % 360 + 360) % 360;
-    const x = VIEW.width / 2 + d * 3.4 - (state.heading % 15) * 3.4;
-    const label = hdg === 0 ? 'N' : hdg === 90 ? 'E' : hdg === 180 ? 'S' : hdg === 270 ? 'W' : String(hdg).padStart(3, '0');
-    ctx.globalAlpha = d === 0 ? 1 : 0.65;
-    ctx.fillText(label, x, 46);
-    ctx.fillRect(x - 1, 50, 2, 8);
+export function drawHud(ctx, s, t) {
+  // heading tape
+  card(ctx, W / 2 - 250, 18, 500, 52);
+  ctx.save();
+  ctx.beginPath(); ctx.roundRect(W / 2 - 244, 22, 488, 44, 10); ctx.clip();
+  ctx.fillStyle = '#ffe9b8'; ctx.font = '700 19px Verdana, sans-serif'; ctx.textAlign = 'center';
+  const names = { 0: 'N', 45: '045', 90: 'E', 135: '135', 180: 'S', 225: '225', 270: 'W', 315: '315' };
+  for (let d = -90; d <= 90; d += 15) {
+    const hdg = ((Math.round((s.heading + d) / 15) * 15) % 360 + 360) % 360;
+    const x = W / 2 + (hdg - s.heading > 180 ? hdg - s.heading - 360 : hdg - s.heading < -180 ? hdg - s.heading + 360 : hdg - s.heading) * 2.6;
+    ctx.fillText(names[hdg] ?? String(hdg).padStart(3, '0'), x, 52);
+    ctx.fillRect(x - 1, 58, 2, 7);
+  }
+  ctx.restore();
+  ctx.fillStyle = '#ffcf5c';
+  ctx.beginPath(); ctx.moveTo(W / 2 - 9, 14); ctx.lineTo(W / 2 + 9, 14); ctx.lineTo(W / 2, 28); ctx.closePath(); ctx.fill();
+  ctx.font = '800 21px Verdana, sans-serif'; ctx.textAlign = 'left';
+  ctx.fillText(String(Math.round(((s.heading % 360) + 360) % 360)).padStart(3, '0') + '°', W / 2 + 262, 54);
+
+  // next-objective pill
+  const gate = GATES[s.gateIdx];
+  const dist = s.landing ? Math.max(0, Math.round(RUNWAY_Z - s.z)) : gate ? Math.max(0, Math.round(gate.z - s.z)) : 0;
+  const pill = s.finished ? '✉  Route complete — letters delivered'
+    : s.landing ? `▼  Runway ${dist} m — flare gently, gear down`
+    : `▲  ${dist} m to ${gate.kind === 'low' ? 'low pass' : 'gate ' + (s.gateIdx + 1)}`;
+  ctx.font = '700 21px Verdana, sans-serif';
+  const pw = ctx.measureText(pill).width + 52;
+  card(ctx, W / 2 - pw / 2, 84, pw, 44);
+  ctx.fillStyle = '#ffe9b8'; ctx.textAlign = 'center';
+  ctx.fillText(pill, W / 2, 114);
+
+  // left instruments
+  card(ctx, 26, 118, 212, 96);
+  label(ctx, 44, 146, 'ALTITUDE');
+  bigNum(ctx, 44, 192, String(Math.round(s.alt * 3.28)), 'ft');
+  bar(ctx, 44, 200, 176, s.alt / 420, '#5ce08a');
+  card(ctx, 26, 228, 212, 96);
+  label(ctx, 44, 256, 'AIRSPEED');
+  bigNum(ctx, 44, 302, String(Math.round(s.speed)), 'kt', s.speed < 62 ? '#ff8a7a' : '#fff6e0');
+  bar(ctx, 44, 310, 176, s.speed / 180, s.speed < 62 ? '#ff6a55' : '#5cc8e0');
+
+  // right instruments
+  card(ctx, W - 238, 118, 212, 96);
+  label(ctx, W - 220, 146, 'FUEL');
+  bigNum(ctx, W - 220, 192, String(Math.round(s.fuel)), '%', s.fuel < 22 ? '#ff8a7a' : '#fff6e0');
+  bar(ctx, W - 220, 200, 176, s.fuel / 100, s.fuel < 22 ? '#ff6a55' : '#ffcf5c');
+  card(ctx, W - 238, 228, 212, 96);
+  label(ctx, W - 220, 256, 'DAMAGE');
+  bigNum(ctx, W - 220, 302, String(Math.round(s.damage)), '%', s.damage > 55 ? '#ff8a7a' : '#fff6e0');
+  bar(ctx, W - 220, 310, 176, s.damage / 100, '#e2543e');
+
+  // bottom-left throttle + wind
+  card(ctx, 26, H - 118, 248, 92);
+  label(ctx, 44, H - 90, 'THROTTLE   SHIFT / CTRL');
+  bar(ctx, 44, H - 78, 212, s.throttle, '#ffcf5c');
+  ctx.fillStyle = '#fff6e0'; ctx.font = '800 26px Verdana, sans-serif'; ctx.textAlign = 'left';
+  ctx.fillText(Math.round(s.throttle * 100) + '%', 44, H - 40);
+  ctx.fillStyle = '#cdbb96'; ctx.font = '700 16px Verdana, sans-serif';
+  ctx.fillText(`wind ${s.wind >= 0 ? '→' : '←'} ${Math.abs(Math.round(s.wind))} kt`, 128, H - 40);
+
+  // bottom-right score
+  card(ctx, W - 300, H - 118, 274, 92);
+  label(ctx, W - 282, H - 90, 'MAIL RUN SCORE');
+  ctx.fillStyle = '#ffcf5c'; ctx.font = '800 38px Verdana, sans-serif'; ctx.textAlign = 'left';
+  ctx.fillText(String(s.score), W - 282, H - 48);
+  ctx.fillStyle = '#cdbb96'; ctx.font = '700 16px Verdana, sans-serif';
+  ctx.fillText(`gates ${s.gatesDone}/10   ${s.cockpit ? 'COCKPIT' : 'CHASE'} view (C)`, W - 282, H - 34 + 6);
+
+  drawMinimap(ctx, s);
+  drawBanner(ctx, s, t);
+
+  // warnings
+  const warn = s.stall ? '⚠ STALL — nose down, add power'
+    : s.fuel < 15 && !s.finished ? '⚠ LOW FUEL — glide to the runway'
+    : s.damage > 70 ? '⚠ AIRFRAME CRITICAL' : null;
+  if (warn && Math.floor(t * 2.4) % 2 === 0) {
+    ctx.font = '800 27px Verdana, sans-serif';
+    const ww = ctx.measureText(warn).width + 56;
+    ctx.fillStyle = 'rgba(120,18,28,.88)';
+    ctx.beginPath(); ctx.roundRect(W / 2 - ww / 2, 146, ww, 50, 14); ctx.fill();
+    ctx.strokeStyle = '#ffb0a0'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#fff0e8'; ctx.textAlign = 'center';
+    ctx.fillText(warn, W / 2, 180);
+  }
+  // floating score popups
+  for (const p of s.popups) {
+    ctx.globalAlpha = Math.max(0, 1 - p.age / 1.6);
+    ctx.fillStyle = '#ffe9a8'; ctx.font = '800 44px Georgia, serif'; ctx.textAlign = 'center';
+    ctx.fillText(p.text, W / 2 + p.x, 300 - p.age * 56);
   }
   ctx.globalAlpha = 1;
-  ctx.fillStyle = COLORS.hudAmber;
-  ctx.beginPath(); ctx.moveTo(VIEW.width / 2 - 8, 14); ctx.lineTo(VIEW.width / 2 + 8, 14);
-  ctx.lineTo(VIEW.width / 2, 26); ctx.closePath(); ctx.fill();
-  ctx.font = 'bold 19px monospace';
-  ctx.fillText(String(Math.round(state.heading)).padStart(3, '0') + '°', VIEW.width / 2 + 196, 46);
-
-  tape(ctx, 26, 120, 196, 'ALTITUDE', String(Math.round(state.alt)), 'ft', state.alt / 2400, COLORS.hudGreen);
-  tape(ctx, 26, 208, 196, 'AIRSPEED', String(Math.round(state.speed)), 'kt',
-    state.speed / 180, state.speed < 58 ? COLORS.hudRed : COLORS.hudGreen);
-  tape(ctx, VIEW.width - 222, 120, 196, 'FUEL', String(Math.round(state.fuel)), '%',
-    state.fuel / 100, state.fuel < 25 ? COLORS.hudRed : COLORS.hudAmber);
-  tape(ctx, VIEW.width - 222, 208, 196, 'DAMAGE', String(Math.round(state.damage)), '%',
-    state.damage / 100, state.damage > 60 ? COLORS.hudRed : COLORS.hudAmber);
-
-  // throttle lever readout, bottom left
-  ctx.fillStyle = COLORS.panel;
-  ctx.beginPath(); ctx.roundRect(26, VIEW.height - 118, 196, 92, 12); ctx.fill();
-  ctx.strokeStyle = 'rgba(255,209,102,0.65)'; ctx.stroke();
-  ctx.fillStyle = '#cdbf9e'; ctx.font = 'bold 14px monospace'; ctx.textAlign = 'left';
-  ctx.fillText('THROTTLE  SHIFT/CTRL', 40, VIEW.height - 92);
-  ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fillRect(40, VIEW.height - 80, 168, 16);
-  ctx.fillStyle = COLORS.hudAmber; ctx.fillRect(40, VIEW.height - 80, 168 * state.throttle, 16);
-  ctx.fillStyle = '#ffffff'; ctx.font = 'bold 24px monospace';
-  ctx.fillText(Math.round(state.throttle * 100) + '%', 40, VIEW.height - 38);
-  ctx.fillStyle = '#cdbf9e'; ctx.font = 'bold 14px monospace';
-  ctx.fillText(state.wind > 0 ? `wind →${Math.abs(Math.round(state.wind))}kt` : `wind ←${Math.abs(Math.round(state.wind))}kt`, 118, VIEW.height - 38);
-
-  // score and mission, bottom right
-  ctx.fillStyle = COLORS.panel;
-  ctx.beginPath(); ctx.roundRect(VIEW.width - 322, VIEW.height - 118, 296, 92, 12); ctx.fill();
-  ctx.strokeStyle = 'rgba(255,209,102,0.65)'; ctx.stroke();
-  ctx.fillStyle = '#cdbf9e'; ctx.font = 'bold 14px monospace';
-  ctx.fillText('MAIL RUN SCORE', VIEW.width - 308, VIEW.height - 92);
-  ctx.fillStyle = '#ffd166'; ctx.font = 'bold 34px monospace';
-  ctx.fillText(String(state.score), VIEW.width - 308, VIEW.height - 54);
-  ctx.fillStyle = '#ffffff'; ctx.font = 'bold 16px monospace';
-  ctx.fillText(`gates ${state.gatesDone}/${state.gatesTotal}   ${state.view === 'cockpit' ? 'COCKPIT' : 'CHASE'} view (C)`, VIEW.width - 308, VIEW.height - 34);
-
-  // mission banner
-  if (missionLabel) {
-    ctx.fillStyle = 'rgba(20,14,40,0.78)';
-    ctx.beginPath(); ctx.roundRect(VIEW.width / 2 - 320, VIEW.height - 66, 640, 46, 23); ctx.fill();
-    ctx.strokeStyle = 'rgba(126,232,216,0.8)'; ctx.lineWidth = 2; ctx.stroke();
-    ctx.fillStyle = '#eafff8'; ctx.font = 'bold 21px Georgia, serif'; ctx.textAlign = 'center';
-    ctx.fillText(missionLabel, VIEW.width / 2, VIEW.height - 36);
-  }
-  // warnings
-  const warn = state.stalled ? '⚠ STALL — nose down, add power'
-    : state.fuel < 18 && state.phase === 'flying' ? '⚠ LOW FUEL — head for the runway'
-    : state.damage > 70 ? '⚠ AIRFRAME DAMAGE — land soon' : '';
-  if (warn) {
-    ctx.fillStyle = 'rgba(120,20,16,0.85)';
-    ctx.beginPath(); ctx.roundRect(VIEW.width / 2 - 280, 126, 560, 44, 22); ctx.fill();
-    ctx.fillStyle = '#ffe2dc'; ctx.font = 'bold 22px monospace'; ctx.textAlign = 'center';
-    ctx.fillText(warn, VIEW.width / 2, 155);
-  }
-  if (state.flash && state.flashT > 0) {
-    ctx.globalAlpha = Math.min(1, state.flashT);
-    ctx.fillStyle = '#fff2cf'; ctx.font = 'bold 44px Georgia, serif'; ctx.textAlign = 'center';
-    ctx.fillText(state.flash, VIEW.width / 2, 240);
-    ctx.globalAlpha = 1;
-  }
 }
 
-export function drawTitleCard(ctx, state) {
-  ctx.fillStyle = 'rgba(16,10,36,0.55)'; ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+function drawMinimap(ctx, s) {
+  const mx = W - 158, my = 348, mw = 132, mh = 196;
+  card(ctx, mx, my, mw, mh);
+  ctx.fillStyle = '#cdbb96'; ctx.font = '700 12px Verdana, sans-serif'; ctx.textAlign = 'left';
+  ctx.fillText('ROUTE', mx + 12, my + 20);
+  // island spine
+  ctx.strokeStyle = 'rgba(120,220,150,.8)'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (let i = 0; i <= 20; i++) {
+    const zz = (i / 20) * RUNWAY_Z;
+    const xx = mx + mw / 2 + Math.sin(zz / 260 * 0.32) * 22;
+    const yy = my + mh - 14 - (i / 20) * (mh - 44);
+    i === 0 ? ctx.moveTo(xx, yy) : ctx.lineTo(xx, yy);
+  }
+  ctx.stroke();
+  GATES.forEach((g, i) => {
+    const xx = mx + mw / 2 + g.x * 0.085;
+    const yy = my + mh - 14 - (g.z / RUNWAY_Z) * (mh - 44);
+    ctx.fillStyle = i < s.gateIdx ? '#5ce08a' : i === s.gateIdx ? '#ffcf5c' : 'rgba(190,225,255,.85)';
+    ctx.beginPath(); ctx.arc(xx, yy, i === s.gateIdx ? 6 : 4, 0, 7); ctx.fill();
+  });
+  // runway + plane marker
+  ctx.fillStyle = '#fff2b0';
+  ctx.fillRect(mx + mw / 2 - 3, my + 26, 6, 16);
+  const px = mx + mw / 2 + s.x * 0.085;
+  const py = my + mh - 14 - Math.min(1, s.z / RUNWAY_Z) * (mh - 44);
+  ctx.fillStyle = '#ff6a55';
+  ctx.beginPath(); ctx.moveTo(px, py - 9); ctx.lineTo(px - 6, py + 7); ctx.lineTo(px + 6, py + 7); ctx.closePath(); ctx.fill();
+}
+
+function drawBanner(ctx, s, t) {
+  const text = s.banner;
+  if (!text) return;
+  ctx.font = '700 27px Georgia, serif';
+  const bw = Math.min(880, ctx.measureText(text).width + 90);
+  const bx = W / 2 - bw / 2, by = H - 92;
+  ctx.fillStyle = 'rgba(16,10,34,.82)';
+  ctx.beginPath(); ctx.roundRect(bx, by, bw, 58, 29); ctx.fill();
+  ctx.strokeStyle = 'rgba(120,220,230,.75)'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = '#ffcf5c'; ctx.font = '24px Georgia, serif'; ctx.textAlign = 'center';
+  ctx.fillText('✉', bx + 34, by + 39);
+  ctx.fillStyle = '#fff6e0'; ctx.font = '700 26px Georgia, serif';
+  ctx.fillText(text, W / 2 + 14, by + 39);
+}
+
+export function drawTitle(ctx, t) {
+  ctx.fillStyle = 'rgba(12,6,30,.45)'; ctx.fillRect(0, 0, W, H);
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#ffd166'; ctx.font = 'bold 84px Georgia, serif';
-  ctx.fillText('DUSK COURIER', VIEW.width / 2, 196);
-  ctx.fillStyle = '#fff2cf'; ctx.font = 'italic 27px Georgia, serif';
-  ctx.fillText('the evening mail run — gates, river, runway, home before dark', VIEW.width / 2, 242);
+  ctx.fillStyle = '#ffcf5c'; ctx.font = '700 30px Georgia, serif';
+  ctx.fillText('✉  THE EVENING POST  ✉', W / 2, 168);
+  ctx.fillStyle = '#fff6e0'; ctx.font = '800 92px Georgia, serif';
+  ctx.fillText('DUSK COURIER', W / 2, 262);
+  ctx.fillStyle = '#ffd9a8'; ctx.font = 'italic 700 34px Georgia, serif';
+  ctx.fillText('Archipelago Mail Run', W / 2, 316);
+  ctx.fillStyle = 'rgba(255,246,224,.92)'; ctx.font = '600 23px Verdana, sans-serif';
+  ctx.fillText('Ten delivery gates over a sunset archipelago — then land the letters home.', W / 2, 372);
   const lines = [
-    'A / D or ← →   bank and turn        W / S   climb and descend',
-    'SHIFT / CTRL   throttle up / down    SPACE   brake & flaps',
-    'Hold mouse     steer toward pointer  C  cockpit view    P  pause',
-    'Fly every glowing gate, mind fuel, stall and crosswind, then land gently.',
+    'Steer  A / D or ← →  ·  mouse steers too',
+    'Pitch  W / S or ↑ ↓      Throttle  SHIFT / CTRL',
+    'Brake & flaps  SPACE      Cockpit view  C      Pause  P',
   ];
-  ctx.font = 'bold 23px monospace'; ctx.fillStyle = '#eafff8';
-  lines.forEach((line, i) => ctx.fillText(line, VIEW.width / 2, 330 + i * 40));
-  ctx.fillStyle = '#8dffb0'; ctx.font = 'bold 30px monospace';
-  ctx.fillText('press any key to take off', VIEW.width / 2, 560);
+  ctx.font = '600 22px Verdana, sans-serif'; ctx.fillStyle = '#e8dcff';
+  lines.forEach((l, i) => ctx.fillText(l, W / 2, 438 + i * 36));
+  if (Math.floor(t * 1.6) % 2 === 0) {
+    ctx.fillStyle = '#ffcf5c'; ctx.font = '800 30px Verdana, sans-serif';
+    ctx.fillText('Press ENTER to take off', W / 2, 592);
+  }
 }
 
-export function drawEndCard(ctx, state) {
-  ctx.fillStyle = 'rgba(16,10,36,0.62)'; ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+export function drawEnd(ctx, s) {
+  ctx.fillStyle = 'rgba(12,6,30,.55)'; ctx.fillRect(0, 0, W, H);
   ctx.textAlign = 'center';
-  const won = state.phase === 'landed';
-  ctx.fillStyle = won ? '#8dffb0' : '#ff9a8a'; ctx.font = 'bold 68px Georgia, serif';
-  ctx.fillText(won ? 'MAIL DELIVERED' : state.endTitle || 'DOWN IN THE VALLEY', VIEW.width / 2, 230);
-  ctx.fillStyle = '#fff2cf'; ctx.font = 'italic 27px Georgia, serif';
-  ctx.fillText(state.endLine || '', VIEW.width / 2, 282);
-  ctx.fillStyle = '#ffd166'; ctx.font = 'bold 40px monospace';
-  ctx.fillText(`score ${state.score}   ·   gates ${state.gatesDone}/${state.gatesTotal}   ·   grade ${state.grade}`, VIEW.width / 2, 360);
-  ctx.fillStyle = '#eafff8'; ctx.font = 'bold 24px monospace';
-  ctx.fillText(`fuel left ${Math.round(state.fuel)}%   damage ${Math.round(state.damage)}%   time ${Math.round(state.elapsed)}s`, VIEW.width / 2, 410);
-  ctx.fillStyle = '#8dffb0'; ctx.font = 'bold 29px monospace';
-  ctx.fillText('press R to fly the run again', VIEW.width / 2, 500);
-}
-
-export function drawPauseCard(ctx) {
-  ctx.fillStyle = 'rgba(16,10,36,0.55)'; ctx.fillRect(0, 0, VIEW.width, VIEW.height);
-  ctx.textAlign = 'center'; ctx.fillStyle = '#ffd166'; ctx.font = 'bold 60px Georgia, serif';
-  ctx.fillText('PAUSED', VIEW.width / 2, 330);
-  ctx.fillStyle = '#eafff8'; ctx.font = 'bold 24px monospace';
-  ctx.fillText('P to resume · R to restart · M for sound', VIEW.width / 2, 390);
+  ctx.fillStyle = '#ffcf5c'; ctx.font = '700 28px Georgia, serif';
+  ctx.fillText(s.landed ? '✉  DELIVERED BEFORE DARK  ✉' : '✉  THE POST MUST GO ON  ✉', W / 2, 196);
+  ctx.fillStyle = '#fff6e0'; ctx.font = '800 74px Georgia, serif';
+  ctx.fillText(s.landed ? 'Letters Home!' : s.crashed ? 'Down in the Drink' : 'Out of Sky', W / 2, 282);
+  ctx.font = '700 30px Verdana, sans-serif'; ctx.fillStyle = '#ffd9a8';
+  ctx.fillText(`Score ${s.score}   ·   Gates ${s.gatesDone}/10   ·   Time ${Math.floor(s.time / 60)}:${String(Math.floor(s.time % 60)).padStart(2, '0')}`, W / 2, 352);
+  const grade = s.score >= 6500 ? 'S — Postmaster of the Isles' : s.score >= 4800 ? 'A — First-class courier'
+    : s.score >= 3200 ? 'B — Reliable postie' : s.score >= 1600 ? 'C — Letters mostly dry' : 'D — The seagulls got them';
+  ctx.fillStyle = '#ffcf5c'; ctx.font = '800 38px Georgia, serif';
+  ctx.fillText(grade, W / 2, 424);
+  ctx.fillStyle = '#e8dcff'; ctx.font = '600 24px Verdana, sans-serif';
+  ctx.fillText('Press R to fly the route again', W / 2, 512);
 }
